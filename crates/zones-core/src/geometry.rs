@@ -41,7 +41,10 @@ impl Rect {
     }
 
     pub fn validate(&self) -> Result<(), GeometryError> {
-        if ![self.x, self.y, self.width, self.height].into_iter().all(f64::is_finite) {
+        if ![self.x, self.y, self.width, self.height, self.right(), self.bottom()]
+            .into_iter()
+            .all(f64::is_finite)
+        {
             return Err(GeometryError::NonFinite);
         }
         if self.width <= 0.0 || self.height <= 0.0 {
@@ -133,6 +136,18 @@ impl NormalizedRect {
         self.y + self.height
     }
 
+    /// Convert logical output coordinates to a zone before applying the layout gap.
+    pub fn from_absolute(rect: Rect, usable: Rect) -> Result<Self, GeometryError> {
+        usable.validate()?;
+        rect.validate()?;
+        Self::new(
+            (rect.x - usable.x) / usable.width,
+            (rect.y - usable.y) / usable.height,
+            rect.width / usable.width,
+            rect.height / usable.height,
+        )
+    }
+
     pub fn resolve(self, usable: Rect) -> Result<Rect, GeometryError> {
         self.validate()?;
         usable.validate()?;
@@ -149,6 +164,19 @@ impl NormalizedRect {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn absolute_conversion_rejects_outside_edges_and_preserves_negative_origins() {
+        let monitor = Rect::new(-1440.0, -100.0, 1440.0, 900.0).unwrap();
+        let half = Rect::new(-720.0, -100.0, 720.0, 900.0).unwrap();
+        let normalized = NormalizedRect::from_absolute(half, monitor).unwrap();
+        assert_eq!(normalized.resolve(monitor).unwrap(), half);
+        let outside = Rect { x: -700.0, ..half };
+        assert_eq!(
+            NormalizedRect::from_absolute(outside, monitor),
+            Err(GeometryError::OutsideNormalizedBounds)
+        );
+    }
 
     #[test]
     fn normalized_rect_resolves_inside_usable_area() {
