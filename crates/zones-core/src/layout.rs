@@ -71,6 +71,7 @@ impl LayoutDefinition {
         if gap < 0.0 || !gap.is_finite() {
             return Err(LayoutError::NegativeGap);
         }
+        usable.validate()?;
         let inset = gap / 2.0;
         let zones = match &self.kind {
             LayoutKind::Rectangles { zones } => {
@@ -80,7 +81,6 @@ impl LayoutDefinition {
                 zones
                     .iter()
                     .map(|zone| {
-                        zone.rect.validate()?;
                         let rect = zone.rect.resolve(usable)?.inset(inset)?;
                         Ok(ResolvedZone {
                             id: zone.id.clone(),
@@ -111,12 +111,7 @@ fn resolve_split(
     match node {
         SplitNode::Leaf { id, name } => {
             let rect = current.inset(inset)?;
-            let normalized = NormalizedRect::new(
-                (current.x - root.x) / root.width,
-                (current.y - root.y) / root.height,
-                current.width / root.width,
-                current.height / root.height,
-            )?;
+            let normalized = NormalizedRect::from_absolute(current, root)?;
             out.push(ResolvedZone { id: id.clone(), name: name.clone(), normalized, rect });
         }
         SplitNode::Split { axis, ratio, first, second } => {
@@ -158,51 +153,44 @@ fn split(axis: Axis, ratio: f64, first: SplitNode, second: SplitNode) -> SplitNo
     SplitNode::Split { axis, ratio, first: Box::new(first), second: Box::new(second) }
 }
 
+const BUILTINS: [&str; 4] = ["halves", "thirds", "main-stack", "quarters"];
+
 pub fn builtin_layout(name: &str) -> Option<LayoutDefinition> {
-    builtin_layouts().into_iter().find(|layout| layout.name == name)
+    // A named lookup should not allocate the other layout trees.
+    let kind = match name {
+        "halves" => LayoutKind::SplitTree {
+            root: split(Axis::Horizontal, 0.5, leaf("1", "Left"), leaf("2", "Right")),
+        },
+        "thirds" => LayoutKind::Rectangles {
+            zones: vec![
+                zone("1", "Left", 0.0, 0.0, 1.0 / 3.0, 1.0),
+                zone("2", "Center", 1.0 / 3.0, 0.0, 1.0 / 3.0, 1.0),
+                zone("3", "Right", 2.0 / 3.0, 0.0, 1.0 / 3.0, 1.0),
+            ],
+        },
+        "main-stack" => LayoutKind::SplitTree {
+            root: split(
+                Axis::Horizontal,
+                0.65,
+                leaf("1", "Main"),
+                split(Axis::Vertical, 0.5, leaf("2", "Top stack"), leaf("3", "Bottom stack")),
+            ),
+        },
+        "quarters" => LayoutKind::SplitTree {
+            root: split(
+                Axis::Horizontal,
+                0.5,
+                split(Axis::Vertical, 0.5, leaf("1", "Top left"), leaf("3", "Bottom left")),
+                split(Axis::Vertical, 0.5, leaf("2", "Top right"), leaf("4", "Bottom right")),
+            ),
+        },
+        _ => return None,
+    };
+    Some(LayoutDefinition { name: name.into(), kind })
 }
 
 pub fn builtin_layouts() -> Vec<LayoutDefinition> {
-    vec![
-        LayoutDefinition {
-            name: "halves".into(),
-            kind: LayoutKind::SplitTree {
-                root: split(Axis::Horizontal, 0.5, leaf("1", "Left"), leaf("2", "Right")),
-            },
-        },
-        LayoutDefinition {
-            name: "thirds".into(),
-            kind: LayoutKind::Rectangles {
-                zones: vec![
-                    zone("1", "Left", 0.0, 0.0, 1.0 / 3.0, 1.0),
-                    zone("2", "Center", 1.0 / 3.0, 0.0, 1.0 / 3.0, 1.0),
-                    zone("3", "Right", 2.0 / 3.0, 0.0, 1.0 / 3.0, 1.0),
-                ],
-            },
-        },
-        LayoutDefinition {
-            name: "main-stack".into(),
-            kind: LayoutKind::SplitTree {
-                root: split(
-                    Axis::Horizontal,
-                    0.65,
-                    leaf("1", "Main"),
-                    split(Axis::Vertical, 0.5, leaf("2", "Top stack"), leaf("3", "Bottom stack")),
-                ),
-            },
-        },
-        LayoutDefinition {
-            name: "quarters".into(),
-            kind: LayoutKind::SplitTree {
-                root: split(
-                    Axis::Horizontal,
-                    0.5,
-                    split(Axis::Vertical, 0.5, leaf("1", "Top left"), leaf("3", "Bottom left")),
-                    split(Axis::Vertical, 0.5, leaf("2", "Top right"), leaf("4", "Bottom right")),
-                ),
-            },
-        },
-    ]
+    BUILTINS.into_iter().filter_map(builtin_layout).collect()
 }
 
 fn zone(id: &str, name: &str, x: f64, y: f64, width: f64, height: f64) -> ZoneSpec {
@@ -217,6 +205,23 @@ fn zone(id: &str, name: &str, x: f64, y: f64, width: f64, height: f64) -> ZoneSp
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn named_lookups_preserve_catalog_order_and_resolve_on_offset_outputs() {
+        let usable = Rect::new(-1920.0, 128.0, 1920.0, 1080.0).unwrap();
+        let all = builtin_layouts();
+        assert_eq!(
+            all.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
+            ["halves", "thirds", "main-stack", "quarters"]
+        );
+        assert!(builtin_layout("missing").is_none());
+        for layout in all {
+            assert_eq!(builtin_layout(&layout.name).as_ref(), Some(&layout));
+            for item in layout.resolve(usable, 0.0).unwrap() {
+                assert!(item.normalized.resolve(usable).unwrap().approx_eq(item.rect, 1e-9));
+            }
+        }
+    }
 
     #[test]
     fn main_stack_is_stable_on_ultrawide() {

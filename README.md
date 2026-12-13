@@ -125,6 +125,11 @@ niri-zones restore
 
 Custom layouts are supported through the versioned TOML config.
 
+For integrations with `zones-core`, use `NormalizedRect::from_absolute(rect, usable)`
+to convert logical coordinates to fractions before applying the gap. Negative
+monitor origins are valid. For example, the right half of a 1440×900 display
+at (−1440, −100) starts at (−720, −100); its normalized x is 0.5.
+
 ## Configuration
 
 Copy the example:

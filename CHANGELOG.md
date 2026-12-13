@@ -2,6 +2,11 @@
 
 All notable changes to niri-zones are documented here.
 
+## 0.1.1 - Unreleased
+
+- Construct only the requested built-in layout, preserving catalog order.
+- Reject non-finite computed edges and expose `NormalizedRect::from_absolute` for logical coordinates.
+
 ## 0.1.0 - 2026-09-23
 
 First public release.
